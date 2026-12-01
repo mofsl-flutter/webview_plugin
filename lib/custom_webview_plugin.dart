@@ -30,10 +30,9 @@ class CustomWebViewPlugin {
   /// verbose logging on.
   static Future<void> setVerboseLogging(bool enabled) async {
     try {
-      await _channel.invokeMethod<void>(
-        "setVerboseLogging",
-        <String, dynamic>{"enabled": enabled},
-      );
+      await _channel.invokeMethod<void>("setVerboseLogging", <String, dynamic>{
+        "enabled": enabled,
+      });
     } on PlatformException catch (e) {
       debugPrint("Failed to set verbose webview logging: ${e.message}");
     }
@@ -53,6 +52,7 @@ class CustomWebViewWidget extends StatefulWidget {
     this.zoomEnabled = true,
     this.enableMultipleWindows = true,
     this.cleanTeardown = false,
+    this.gestureRecognizers,
   });
 
   /// The controller that manages this web view.
@@ -82,6 +82,17 @@ class CustomWebViewWidget extends StatefulWidget {
   /// previous behaviour (destroy only). Read at creation time. No effect on iOS.
   final bool cleanTeardown;
 
+  /// Which gestures the native web view claims before any Flutter ancestor gets them.
+  ///
+  /// Leave it null (the default) to keep the previous behaviour: the web view only gets a touch
+  /// sequence that no Flutter recognizer above it has claimed. That is fine for a full-screen
+  /// web view, but inside a scrolling parent (a `NestedScrollView`, `ListView` or `TabBarView`)
+  /// the parent wins every drag and the page cannot scroll. Pass for example
+  /// `{Factory<VerticalDragGestureRecognizer>(() => VerticalDragGestureRecognizer())}` so the
+  /// page gets vertical drags and the parent still gets horizontal swipes, or an
+  /// `EagerGestureRecognizer` so the page gets every gesture.
+  final Set<Factory<OneSequenceGestureRecognizer>>? gestureRecognizers;
+
   @override
   State<CustomWebViewWidget> createState() => _CustomWebViewWidgetState();
 }
@@ -106,21 +117,23 @@ class _CustomWebViewWidgetState extends State<CustomWebViewWidget> {
         surfaceFactory: (context, controller) {
           return AndroidViewSurface(
             controller: controller as AndroidViewController,
-            gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{},
+            gestureRecognizers:
+                widget.gestureRecognizers ??
+                const <Factory<OneSequenceGestureRecognizer>>{},
             hitTestBehavior: PlatformViewHitTestBehavior.opaque,
           );
         },
         onCreatePlatformView: (params) {
           return PlatformViewsService.initSurfaceAndroidView(
-            id: params.id,
-            viewType: viewType,
-            layoutDirection: TextDirection.ltr,
-            creationParams: creationParams,
-            creationParamsCodec: const StandardMessageCodec(),
-            onFocus: () {
-              params.onFocusChanged(true);
-            },
-          )
+              id: params.id,
+              viewType: viewType,
+              layoutDirection: TextDirection.ltr,
+              creationParams: creationParams,
+              creationParamsCodec: const StandardMessageCodec(),
+              onFocus: () {
+                params.onFocusChanged(true);
+              },
+            )
             ..addOnPlatformViewCreatedListener(params.onPlatformViewCreated)
             ..addOnPlatformViewCreatedListener((int id) {
               widget.controller.setViewId(id);
@@ -136,9 +149,12 @@ class _CustomWebViewWidgetState extends State<CustomWebViewWidget> {
         },
         creationParams: creationParams,
         creationParamsCodec: const StandardMessageCodec(),
+        gestureRecognizers: widget.gestureRecognizers,
       );
     }
 
-    return Text("${defaultTargetPlatform} is not yet supported by the webview_plugin");
+    return Text(
+      "${defaultTargetPlatform} is not yet supported by the webview_plugin",
+    );
   }
 }
