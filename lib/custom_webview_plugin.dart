@@ -33,6 +33,7 @@ class CustomWebViewWidget extends StatefulWidget {
     this.isChart = true,
     this.zoomEnabled = true,
     this.enableMultipleWindows = true,
+    this.gestureRecognizers,
   });
 
   /// The controller that manages this web view.
@@ -55,6 +56,17 @@ class CustomWebViewWidget extends StatefulWidget {
 
   /// Whether multiple windows support is enabled.
   final bool enableMultipleWindows;
+
+  /// Which gestures the native web view claims before any Flutter ancestor gets them.
+  ///
+  /// Leave it null (the default) to keep the previous behaviour: the web view only gets a touch
+  /// sequence that no Flutter recognizer above it has claimed. That is fine for a full-screen
+  /// web view, but inside a scrolling parent (a `NestedScrollView`, `ListView` or `TabBarView`)
+  /// the parent wins every drag and the page cannot scroll. Pass for example
+  /// `{Factory<VerticalDragGestureRecognizer>(() => VerticalDragGestureRecognizer())}` so the
+  /// page gets vertical drags and the parent still gets horizontal swipes, or an
+  /// `EagerGestureRecognizer` so the page gets every gesture.
+  final Set<Factory<OneSequenceGestureRecognizer>>? gestureRecognizers;
 
   @override
   State<CustomWebViewWidget> createState() => _CustomWebViewWidgetState();
@@ -79,7 +91,8 @@ class _CustomWebViewWidgetState extends State<CustomWebViewWidget> {
         surfaceFactory: (context, controller) {
           return AndroidViewSurface(
             controller: controller as AndroidViewController,
-            gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{},
+            gestureRecognizers: widget.gestureRecognizers ??
+                const <Factory<OneSequenceGestureRecognizer>>{},
             hitTestBehavior: PlatformViewHitTestBehavior.opaque,
           );
         },
@@ -109,6 +122,7 @@ class _CustomWebViewWidgetState extends State<CustomWebViewWidget> {
         },
         creationParams: creationParams,
         creationParamsCodec: const StandardMessageCodec(),
+        gestureRecognizers: widget.gestureRecognizers,
       );
     }
 
