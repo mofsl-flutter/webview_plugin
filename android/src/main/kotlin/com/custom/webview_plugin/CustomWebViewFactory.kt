@@ -10,6 +10,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
@@ -264,6 +265,10 @@ class WebViewMoFlutter(
             })
         }
         return true
+    }
+
+    override fun onAppDeepLink(url: String) {
+        methodChannel.invokeMethod("onAppDeepLink", mapOf("url" to url))
     }
 
     override fun onPageStarted(url: String) {
@@ -895,7 +900,41 @@ class WebViewManager(
         it.endsWith(".pdf") || it.contains(".pdf?") || it.contains("SH=")
     }
 
+    /**
+     * Whether [uri] would be resolved by this app's own Activity if handed to the OS.
+     *
+     * A page inside this WebView can link back to the host app itself — its own custom
+     * scheme, or a onelink/page.link host declared on the same `<intent-filter>` as the
+     * launcher activity. Firing that as an external `ACTION_VIEW` + `FLAG_ACTIVITY_NEW_TASK`
+     * intent (the path below) hands our own deeplink to the OS, which re-delivers it to our
+     * task and reads to the user as the app relaunching. Catching that case here lets the
+     * caller route the URL to Dart's in-app navigator instead.
+     *
+     * `intent:` URIs are deliberately excluded — those are explicit cross-app handoffs (e.g.
+     * payment SDKs) and never resolve to this app.
+     *
+     * Unlike the `resolveActivity()` the next function deliberately avoids, this is safe on
+     * API 30+ without a `<queries>` declaration: package-visibility filtering never hides an
+     * app from itself, so resolving against our own package name is unaffected.
+     */
+    private fun isUriForThisApp(uri: Uri): Boolean {
+        return try {
+            val resolveInfo = context.packageManager.resolveActivity(
+                Intent(Intent.ACTION_VIEW, uri),
+                PackageManager.MATCH_DEFAULT_ONLY
+            )
+            resolveInfo?.activityInfo?.packageName == context.packageName
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     private fun handleCustomScheme(url: String, scheme: String): Boolean {
+        if (scheme != "intent" && isUriForThisApp(Uri.parse(url))) {
+            WebViewLog.d { "Own-app deeplink intercepted, routing to Dart: ${WebViewLog.url(url)}" }
+            delegate?.onAppDeepLink(url)
+            return true
+        }
         return try {
             val intent = if (scheme == "intent") {
                 Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
@@ -970,6 +1009,7 @@ interface WebViewControllerDelegate {
     fun onMessageReceived(message: String)
     fun onJavascriptChannelMessageReceived(channelName: String, message: String)
     fun onNavigationRequest(url: String): Boolean
+    fun onAppDeepLink(url: String)
     fun onPageStarted(url: String)
     fun onPageFinished(url: String)
     fun onProgress(progress: Int)

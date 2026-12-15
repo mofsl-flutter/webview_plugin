@@ -40,6 +40,13 @@ class CustomWebViewController {
   /// never reach this callback.
   FutureOr<bool> Function(String url)? onNavigationRequest;
 
+  /// Called when the page navigates to a URL that resolves back to this app itself (its
+  /// own custom scheme, or a onelink/page.link host sharing the launcher activity's
+  /// intent-filter). The native side has already cancelled the WebView navigation and does
+  /// **not** hand the URL to the OS — handle it here (e.g. via the app's in-app deeplink
+  /// router) instead of relying on a fresh OS intent delivery.
+  void Function(String url)? onAppDeepLink;
+
   /// Internal constructor.
   CustomWebViewController();
 
@@ -88,6 +95,11 @@ class CustomWebViewController {
           return await onNavigationRequest!(url);
         }
         return true; // Default allow
+      case "onAppDeepLink":
+        final Map? args = call.arguments as Map?;
+        final String? url = args?["url"] as String?;
+        if (url != null) onAppDeepLink?.call(url);
+        break;
       case "onJsAlert":
         final Map args = call.arguments as Map;
         onJsAlert?.call(args["url"] as String?, args["message"] as String?);

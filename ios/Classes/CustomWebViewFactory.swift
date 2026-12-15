@@ -211,6 +211,10 @@ class WebViewMoFlutter: NSObject, FlutterPlatformView, WebViewControllerDelegate
         }
     }
 
+    func onAppDeepLink(url: String) {
+        methodChannel.invokeMethod("onAppDeepLink", arguments: ["url": url])
+    }
+
     func onPageStarted(url: String) {
         methodChannel.invokeMethod("onPageStarted", arguments: ["url": url])
     }

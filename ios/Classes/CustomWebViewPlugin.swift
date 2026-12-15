@@ -118,6 +118,7 @@ public protocol WebViewControllerDelegate: AnyObject {
     func onPageLoadError()
     func onJavascriptChannelMessageReceived(channelName: String, message: String)
     func onNavigationRequest(url: String, completion: @escaping (Bool) -> Void)
+    func onAppDeepLink(url: String)
     func onPageStarted(url: String)
     func onPageFinished(url: String)
     func onProgress(progress: Int)
@@ -301,6 +302,26 @@ class WebViewManager: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMess
         return UIApplication.shared.canOpenURL(url)
     }
 
+    /// Whether `scheme` is one this app itself registered (its `CFBundleURLTypes` in
+    /// Info.plist), as opposed to some other installed app's.
+    ///
+    /// A page inside this WebView can link back to the host app itself via its own custom
+    /// scheme. Routing that through `UIApplication.shared.open(url)` (the path these call
+    /// sites otherwise take) round-trips it out to the OS and back in via `SceneDelegate`,
+    /// which is unnecessary — and on the Android side the equivalent round trip is what reads
+    /// to the user as the app relaunching. Checking our own registered schemes lets the
+    /// caller hand the URL to Dart's in-app navigator directly instead.
+    private func isSchemeOwnedByThisApp(_ scheme: String) -> Bool {
+        guard let urlTypes = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] else {
+            return false
+        }
+        return urlTypes.contains { type in
+            (type["CFBundleURLSchemes"] as? [String])?.contains {
+                $0.caseInsensitiveCompare(scheme) == .orderedSame
+            } ?? false
+        }
+    }
+
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         let source = webView === popupWebView ? "POPUP" : (webView === self.webView ? "MAIN" : "OTHER")
         webViewLog("[\(source)] Started Loading: \(String(describing: webView.url))")
@@ -410,36 +431,41 @@ class WebViewManager: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMess
                 return
             }
 
-            // Allow blocking from Dart
+            // PDF/file downloads and non-web (custom) schemes are resolved natively, below,
+            // and never reach Dart — mirrors the Android `shouldOverrideUrlLoading` contract.
+            // This must run BEFORE `onNavigationRequest`: that callback previously ran first
+            // for every scheme, so Dart's handler (which itself calls `launchUrl` on a
+            // non-web scheme) fired in parallel with the native `UIApplication.shared.open`
+            // below — a same-app deeplink was opened twice, once from each side, and the
+            // native open is the one that bounced the app out to the OS and back.
+            if url.absoluteString.contains(".pdf") || url.absoluteString.contains("SH=") || url.isFileURL {
+                webViewLog("[CustomWebView][\(source)] decision: CANCEL (pdf/SH/file -> external)")
+                UIApplication.shared.open(url, options: [:], completionHandler: nil)
+                decisionHandler(.cancel)
+                return
+            }
+            // Any non-web scheme (whatsapp://, tel:, mailto:, sms://, upi://, etc.)
+            // must be handed off to the system — WKWebView cannot load them and
+            // attempting to do so causes a silent navigation failure.
+            let webSchemes: Set<String> = ["http", "https", "file", "data", "blob", "javascript", "about"]
+            let requestedScheme = url.scheme?.lowercased() ?? ""
+            if !requestedScheme.isEmpty && !webSchemes.contains(requestedScheme) {
+                if isSchemeOwnedByThisApp(requestedScheme) {
+                    webViewLog("[CustomWebView][\(source)] decision: CANCEL (own-app scheme -> in-app deeplink)")
+                    delegate?.onAppDeepLink(url: url.absoluteString)
+                    decisionHandler(.cancel)
+                    return
+                }
+                webViewLog("[CustomWebView][\(source)] decision: CANCEL (non-web scheme -> external)")
+                UIApplication.shared.open(url, options: [:], completionHandler: nil)
+                decisionHandler(.cancel)
+                return
+            }
+
+            // For http/https: let Dart decide via onNavigationRequest.
             delegate?.onNavigationRequest(url: url.absoluteString) { allow in
-                if !allow {
-                    webViewLog("[CustomWebView][\(source)] decision: CANCEL (onNavigationRequest denied)")
-                    decisionHandler(.cancel)
-                    return
-                }
-
-                // Check if the URL is a file link or special scheme
-                if url.absoluteString.contains(".pdf") || url.absoluteString.contains("SH=") || url.isFileURL {
-                    // Open the URL in an external browser
-                    webViewLog("[CustomWebView][\(source)] decision: CANCEL (pdf/SH/file -> external)")
-                    UIApplication.shared.open(url, options: [:], completionHandler: nil)
-                    decisionHandler(.cancel) // Cancel the navigation in WebView
-                    return
-                }
-                // Any non-web scheme (whatsapp://, tel:, mailto:, sms://, upi://, etc.)
-                // must be handed off to the system — WKWebView cannot load them and
-                // attempting to do so causes a silent navigation failure.
-                let webSchemes: Set<String> = ["http", "https", "file", "data", "blob", "javascript", "about"]
-                let requestedScheme = url.scheme?.lowercased() ?? ""
-                if !requestedScheme.isEmpty && !webSchemes.contains(requestedScheme) {
-                    webViewLog("[CustomWebView][\(source)] decision: CANCEL (non-web scheme -> external)")
-                    UIApplication.shared.open(url, options: [:], completionHandler: nil)
-                    decisionHandler(.cancel)
-                    return
-                }
-
-                webViewLog("[CustomWebView][\(source)] decision: ALLOW")
-                decisionHandler(.allow) // Allow navigation for other URLs
+                webViewLog("[CustomWebView][\(source)] decision: \(allow ? "ALLOW" : "CANCEL (onNavigationRequest denied)")")
+                decisionHandler(allow ? .allow : .cancel)
             }
             return
         }
@@ -475,6 +501,10 @@ class WebViewManager: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMess
         let webSchemes: Set<String> = ["http", "https", "file", "data", "blob", "javascript", "about"]
         let requestedScheme = url.scheme?.lowercased() ?? ""
         if !requestedScheme.isEmpty && !webSchemes.contains(requestedScheme) {
+            if isSchemeOwnedByThisApp(requestedScheme) {
+                delegate?.onAppDeepLink(url: url.absoluteString)
+                return nil
+            }
             UIApplication.shared.open(url, options: [:], completionHandler: nil)
             return nil
         }
