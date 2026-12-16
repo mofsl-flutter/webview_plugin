@@ -913,17 +913,26 @@ class WebViewManager(
      * `intent:` URIs are deliberately excluded — those are explicit cross-app handoffs (e.g.
      * payment SDKs) and never resolve to this app.
      *
-     * Unlike the `resolveActivity()` the next function deliberately avoids, this is safe on
+     * Unlike the `resolveActivity()`-based approach this deliberately avoids, this is safe on
      * API 30+ without a `<queries>` declaration: package-visibility filtering never hides an
      * app from itself, so resolving against our own package name is unaffected.
+     *
+     * Uses `queryIntentActivities()` rather than `resolveActivity()`: this app registers the
+     * same scheme/host on `MainActivity` AND several `<activity-alias>` entries (seasonal
+     * launcher icons), so more than one of our OWN components matches. `resolveActivity()`
+     * can't pick a single "best" match among equally-specific candidates and returns the
+     * disambiguation `ResolverActivity` instead — which isn't our package, so a naive
+     * single-result check wrongly falls through to the external-intent path below and shows
+     * an "Open with" chooser. Checking that every matching component belongs to our own
+     * package (regardless of how many) avoids that false negative.
      */
     private fun isUriForThisApp(uri: Uri): Boolean {
         return try {
-            val resolveInfo = context.packageManager.resolveActivity(
+            val matches = context.packageManager.queryIntentActivities(
                 Intent(Intent.ACTION_VIEW, uri),
                 PackageManager.MATCH_DEFAULT_ONLY
             )
-            resolveInfo?.activityInfo?.packageName == context.packageName
+            matches.isNotEmpty() && matches.all { it.activityInfo?.packageName == context.packageName }
         } catch (e: Exception) {
             false
         }

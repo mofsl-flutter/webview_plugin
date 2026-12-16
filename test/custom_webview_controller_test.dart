@@ -398,6 +398,35 @@ void main() {
       expect(resultBlock, false);
     });
 
+    test('onAppDeepLink delivers the url to the registered callback', () async {
+      String? receivedUrl;
+      controller.onAppDeepLink = (url) => receivedUrl = url;
+
+      final binding = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const codec = StandardMethodCodec();
+
+      await binding.handlePlatformMessage(
+        'custom_webview_flutter_0',
+        codec.encodeMethodCall(const MethodCall('onAppDeepLink', {'url': 'mosl://superapp.com/home'})),
+        (ByteData? data) {},
+      );
+      expect(receivedUrl, 'mosl://superapp.com/home');
+    });
+
+    test('onAppDeepLink with no callback set does not throw', () async {
+      controller.onAppDeepLink = null;
+
+      final binding = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const codec = StandardMethodCodec();
+
+      await binding.handlePlatformMessage(
+        'custom_webview_flutter_0',
+        codec.encodeMethodCall(const MethodCall('onAppDeepLink', {'url': 'mosl://superapp.com/home'})),
+        (ByteData? data) {},
+      );
+      // Should not throw
+    });
+
     test('onNavigationRequest returns true by default when no callback set', () async {
       controller.onNavigationRequest = null;
 
